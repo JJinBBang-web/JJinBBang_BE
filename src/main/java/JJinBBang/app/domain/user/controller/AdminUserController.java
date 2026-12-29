@@ -4,7 +4,7 @@ import JJinBBang.app.domain.user.service.UsersService;
 import JJinBBang.app.global.slack.service.SlackRequestVerifier;
 import JJinBBang.app.global.slack.service.SlackService;
 import JJinBBang.app.global.template.ResTemplate;
-import com.fasterxml.jackson.core.JsonProcessingException;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -12,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 
@@ -19,6 +20,8 @@ import java.nio.charset.StandardCharsets;
 @RequestMapping("/api/admin")
 @RequiredArgsConstructor
 public class AdminUserController {
+
+    private static final int MAX_SLACK_FORM_BYTES = 2 * 1024 * 1024;
 
     private final UsersService usersService;
     private final SlackService slackService;
@@ -29,10 +32,16 @@ public class AdminUserController {
             consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE
     )
     public ResponseEntity<String> handleInteraction(
-            @RequestBody String body,
+            HttpServletRequest request,
             @RequestHeader(value = "X-Slack-Request-Timestamp", required = false) String timestamp,
             @RequestHeader(value = "X-Slack-Signature", required = false) String signature
-    ) throws JsonProcessingException {
+    ) throws IOException {
+        // Spring MVC는 폼 본문을 재인코딩할 수 있다. Slack 서명은 전송된 원문으로 검증한다.
+        byte[] raw = request.getInputStream().readNBytes(MAX_SLACK_FORM_BYTES + 1);
+        if (raw.length > MAX_SLACK_FORM_BYTES) {
+            throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE);
+        }
+        String body = new String(raw, StandardCharsets.UTF_8);
         if (!slackRequestVerifier.isValid(timestamp, signature, body)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid Slack signature");
         }
