@@ -2,10 +2,7 @@ package JJinBBang.app.domain.user.event;
 
 import JJinBBang.app.domain.common.entity.Universities;
 import JJinBBang.app.domain.common.repository.UniversitiesRepository;
-import JJinBBang.app.domain.user.entity.Users;
-import JJinBBang.app.domain.user.exception.UserNotFoundException;
 import JJinBBang.app.domain.user.repository.UsersRepository;
-import JJinBBang.app.domain.user.service.CertificateService;
 import JJinBBang.app.global.common.enums.VerificationStatus;
 import JJinBBang.app.global.ocr.dto.response.OcrResult;
 import JJinBBang.app.global.ocr.service.OcrService;
@@ -16,8 +13,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
@@ -32,8 +28,8 @@ import java.util.regex.Pattern;
 @Slf4j
 public class CertificateEventListener {
 
+    private final TransactionTemplate transactions;
     private final SlackService slackService;
-    private final CertificateService certificateService;
     private final OcrService ocrService;
     private final UniversitiesRepository universitiesRepository;
     private final UsersRepository usersRepository;
@@ -52,68 +48,34 @@ public class CertificateEventListener {
     }
 
     @Async
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT) // 트랜잭선 커밋 후 실행
     public void handleCertificateVerificationEvent(CertificateUploadEvent event) {
-        log.info("합격증명서 검증 프로세스 시작: USER {}", event.userId());
-
+        Universities university = null;
+        boolean verified = false;
         try {
-            // 1) execute OCR
-            OcrResult ocrResult = ocrService.extractTextFromGoogleDrive(event.fileLink(), event.fileName());
-            String extractedText = ocrResult.text();
-            double confidence = ocrResult.confidence();
-
-            log.info("✨ OCR 결과 : {}", extractedText);
-            log.info("✨ OCR 결과 신뢰도: {}", confidence);
-
-            // 1) OCR 결과 전처리
-            String cleanText = extractedText.replaceAll("\\s+", "").toLowerCase();
-
-            // 2) 대학교 조회
-//            Optional<Universities> university = findUniversityFromText(cleanText);
-            Optional<Universities> university = findUniversityFromTextInMemory(cleanText);
-            
-            if (university.isEmpty()) {
-                // CASE 1. 자동 검증 실패 - 대학교 조회에 실패한 경우
-                log.warn("❌ 소속 대학을 조회할 수 없음");
-                slackService.sendVerifyMessage(event.userId(), event.fileLink(), true);
-                return;
-            }
-
-            Universities univ = university.get();
-            log.info("소속 대학교: {}", univ.getUniversityName());
-
-            // 3) 대학교 정보 업데이트
-            Users user = usersRepository.findByUserId(event.userId()).orElseThrow(UserNotFoundException::notFound);
-            user.updateUniversity(univ);
-
-            boolean isVerified = performOcrResultVerification(cleanText, event.fileLink(), confidence);
-
-            if (isVerified) {
-                // CASE 2) 자동 검증 성공 -> 신입생 인증으로 변경
-                certificateService.updateVerificationStatusByCertificate(
-                        event.userId(),
-                        String.valueOf(VerificationStatus.NEW_STUDENT_VERIFIED),
-                        null,
-                        null
-                );
-            } else {
-                // CASE 3) 자동 검증 실패 -> Slack 알림 전송 (관리자 수동 검증 필요)
-                log.info("승인 실패 - Slack에서 관리자 수동 인증을 진행합니다.");
-                slackService.sendVerifyMessage(event.userId(), event.fileLink(), false);
-            }
-        } catch (Exception e) {
-            log.error("검증 처리 중 오류 발생", e);
-            certificateService.updateVerificationStatusByCertificate(
-                    event.userId(),
-                    String.valueOf(VerificationStatus.UNVERIFIED),
-                    null,
-                    event.fileName()
-            );
-
-            // 에러 발생 시 Slack 알림 전송
-            slackService.sendVerifyMessage(event.userId(), event.fileLink(), false);
+            OcrResult result = ocrService.extractTextFromGoogleDrive(event.fileLink(), event.fileName());
+            String text = result.text().replaceAll("\\s+", "").toLowerCase();
+            university = findUniversityFromTextInMemory(text).orElse(null);
+            verified = university != null
+                    && performOcrResultVerification(text, event.fileLink(), result.confidence());
+        } catch (Exception ex) {
+            // OCR 장애 시에도 수동 심사가 가능하도록 PENDING을 유지한다.
+            log.warn("합격증명서 자동 검증 실패, 수동 심사 요청 ({})", ex.getClass().getSimpleName());
         }
+        finishReview(event, university, verified);
+    }
+
+    private void finishReview(CertificateUploadEvent event, Universities university, boolean verified) {
+        // 느린 외부 호출은 잠금 밖에서 처리하고, 더 최근 신청이 있으면 이전 결과를 버린다.
+        Boolean notify = transactions.execute(status -> {
+            var user = usersRepository.lockActiveUser(event.userId())
+                    .filter(u -> u.isPendingCertificate(event.uploadedAt())).orElse(null);
+            if (user == null) return false;
+            if (university != null) user.updateUniversity(university);
+            if (verified) user.updateVerificationStatus(VerificationStatus.NEW_STUDENT_VERIFIED);
+            return !verified;
+        });
+        if (Boolean.TRUE.equals(notify)) slackService.sendVerifyMessage(event, university == null);
     }
 
     private Optional<Universities> findUniversityFromTextInMemory(String text) {

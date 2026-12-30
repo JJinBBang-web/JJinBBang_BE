@@ -7,5 +7,5 @@ public interface CertificateService {
 
     void appendAdmissionFileToSheets(int userId, String fileName, String fileLink);
 
-    void updateVerificationStatusByCertificate(Long userId, String status, String fileLink, String fileName);
+    void startReview(Long userId, String fileLink, String fileName);
 }
