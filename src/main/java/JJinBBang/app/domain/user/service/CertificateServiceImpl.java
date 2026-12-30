@@ -4,7 +4,6 @@ import JJinBBang.app.domain.user.entity.Users;
 import JJinBBang.app.domain.user.event.CertificateUploadEvent;
 import JJinBBang.app.domain.user.exception.*;
 import JJinBBang.app.domain.user.repository.UsersRepository;
-import JJinBBang.app.global.common.enums.VerificationStatus;
 import JJinBBang.app.global.sheets.properties.GoogleProperties;
 import com.google.api.client.googleapis.json.GoogleJsonResponseException;
 import com.google.api.client.http.InputStreamContent;
@@ -15,7 +14,6 @@ import com.google.api.services.drive.model.Permission;
 import com.google.api.services.sheets.v4.Sheets;
 import com.google.api.services.sheets.v4.model.ValueRange;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,11 +21,11 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
 import java.util.List;
 
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class CertificateServiceImpl implements CertificateService {
@@ -36,7 +34,6 @@ public class CertificateServiceImpl implements CertificateService {
     private final Drive drive;
     private final Sheets sheets;
     private final UsersRepository usersRepository;
-    private final UsersService usersService;
     private final ApplicationEventPublisher eventPublisher;
 
     // 합격증명서 -> 구글 드라이브 업로드
@@ -200,21 +197,12 @@ public class CertificateServiceImpl implements CertificateService {
         }
     }
 
-    /**
-     * 사용자 ID와 인증 상태 입력 -> 사용자 인증 상태 변경
-     */
     @Override
     @Transactional
-    public void updateVerificationStatusByCertificate(Long userId, String status, String fileLink, String fileName) {
-        if (!VerificationStatus.isValid(status))
-            throw VerificatoinStatusException.InvalidVerificationStatusException();
-
-        Users user = usersService.findByUserId(userId);
-        user.updateVerificationStatus(VerificationStatus.valueOf(status));
-        usersRepository.save(user);
-
-        if (VerificationStatus.valueOf(status) == VerificationStatus.PENDING) {
-            eventPublisher.publishEvent(new CertificateUploadEvent(userId, fileLink, fileName));
-        }
+    public void startReview(Long userId, String fileLink, String fileName) {
+        Users user = usersRepository.lockActiveUser(userId).orElseThrow(UserNotFoundException::notFound);
+        LocalDateTime uploadedAt = LocalDateTime.now().truncatedTo(ChronoUnit.MICROS);
+        user.startCertificateReview(uploadedAt);
+        eventPublisher.publishEvent(new CertificateUploadEvent(userId, uploadedAt, fileLink, fileName));
     }
 }

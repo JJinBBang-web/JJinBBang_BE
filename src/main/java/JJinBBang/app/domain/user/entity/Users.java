@@ -112,6 +112,16 @@ public class Users extends BaseEntity {
 		this.universityEmail = universityEmail;
 	}
 
+	public void startCertificateReview(LocalDateTime uploadedAt) {
+		this.admissionCertificateUploadDate = uploadedAt;
+		this.verificationStatus = VerificationStatus.PENDING;
+	}
+
+	public boolean isPendingCertificate(LocalDateTime uploadedAt) {
+		return disabledAt == null && verificationStatus == VerificationStatus.PENDING
+				&& java.util.Objects.equals(admissionCertificateUploadDate, uploadedAt);
+	}
+
 	public void updateVerificationStatus(VerificationStatus verificationStatus) {
 		this.verificationStatus = verificationStatus;
 	}

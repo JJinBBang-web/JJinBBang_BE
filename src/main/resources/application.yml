@@ -203,14 +203,6 @@ google:
         unregister-reason: ${google.spreadsheet.unregister.sheets.unregister-reason}
       range-template: ${google.spreadsheet.unregister.range-template}
 
-slack:
-  bot-token: ${slack.bot-token}
-  webhook:
-    verify-url: ${slack.webhook.verify-url}
-    opinion-url: ${slack.webhook.opinion-url}
-  security:
-    signing-secret: ${slack.security.signing-secret}
-
 ocr:
   clova:
     api-url: ${ocr.clova.api-url}

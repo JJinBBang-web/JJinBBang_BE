@@ -1,5 +1,7 @@
 package JJinBBang.app.domain.user.repository;
 
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -19,6 +21,10 @@ public interface UsersRepository extends JpaRepository<Users, Long> {
     Optional<Users> findWithUniversityByProviderId(String providerId);
 
     Optional<Users> findByUserId(Long userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from Users u where u.userId = :id and u.disabledAt is null")
+    Optional<Users> lockActiveUser(@Param("id") Long id);
 
     @Query("SELECT u FROM Users u WHERE u.disabledAt IS NOT NULL AND u.disabledAt <= :deadline")
     List<Users> findAllDeletionDue(@Param("deadline") LocalDateTime deadline);
