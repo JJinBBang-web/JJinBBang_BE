@@ -4,11 +4,9 @@ import JJinBBang.app.domain.user.entity.Users;
 import JJinBBang.app.domain.user.exception.UserAuthException;
 import JJinBBang.app.domain.user.service.CertificateService;
 import JJinBBang.app.domain.user.service.UsersService;
-import JJinBBang.app.global.common.enums.VerificationStatus;
 import JJinBBang.app.global.sheets.properties.GoogleProperties;
 import JJinBBang.app.global.template.ResTemplate;
 import lombok.RequiredArgsConstructor;
-import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -22,8 +20,6 @@ public class CertificateController {
     private final CertificateService certificateService;
     private final UsersService usersService;
     private final GoogleProperties googleProps;
-
-    private final ApplicationEventPublisher eventPublisher;
 
     // 합격증명서 업로드
     @PostMapping("/admission/verify")
@@ -49,12 +45,7 @@ public class CertificateController {
             );
 
             // 3) 미인증 -> 인증대기 (비동기 검증 이벤트 발행)
-            certificateService.updateVerificationStatusByCertificate(
-                    user.getUserId(),
-                    String.valueOf(VerificationStatus.PENDING),
-                    fileLink,
-                    file.getOriginalFilename()
-            );
+            certificateService.startReview(user.getUserId(), fileLink, file.getOriginalFilename());
 
             return new ResTemplate<>(HttpStatus.OK, "업로드 성공", null);
 
